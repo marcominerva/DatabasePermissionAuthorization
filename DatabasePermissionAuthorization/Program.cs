@@ -13,8 +13,6 @@ using TinyHelpers.AspNetCore.OpenApi;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
-builder.Services.AddHttpContextAccessor();
-
 builder.Services.AddSqlServer<ApplicationDbContext>(builder.Configuration.GetConnectionString("SqlConnection"),
     options =>
     {
@@ -94,7 +92,7 @@ app.MapGet("/api/routes", (IEnumerable<EndpointDataSource> endpointSources) =>
         .Select(e => new
         {
             Name = e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName,
-            e.Metadata.GetMetadata<PermissionMetadata>()?.FeatureName,
+            e.Metadata.GetOrderedMetadata<AuthorizationPolicy>().SelectMany(p => p.Requirements).OfType<PermissionRequirement>().FirstOrDefault()?.FeatureName,
             Pattern = e.RoutePattern.RawText,
             Methods = e.Metadata.OfType<HttpMethodMetadata>().FirstOrDefault()?.HttpMethods[0]
         }).Where(e => !string.IsNullOrEmpty(e.FeatureName))
@@ -117,28 +115,24 @@ static async Task ConfigureDatabaseAsync(IServiceProvider serviceProvider)
     await dbContext.Database.MigrateAsync();
 }
 
-public class PermissionRequirement : IAuthorizationRequirement
+public class PermissionRequirement(string featureName) : IAuthorizationRequirement
 {
-    public static PermissionRequirement Instance { get; } = new();
-
-    private PermissionRequirement()
-    {
-    }
+    public string FeatureName { get; } = featureName;
 }
-
-public record class PermissionMetadata(string FeatureName);
 
 public static class EndpointConventionBuilderExtensions
 {
+    extension(AuthorizationPolicyBuilder builder)
+    {
+        public AuthorizationPolicyBuilder RequirePermission(string featureName)
+            => builder.AddRequirements(new PermissionRequirement(featureName));
+    }
+
     extension<TBuilder>(TBuilder builder) where TBuilder : IEndpointConventionBuilder
     {
         public TBuilder RequirePermission(string featureName)
         {
-            builder.WithMetadata(new PermissionMetadata(featureName));
-
-            var policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().AddRequirements(PermissionRequirement.Instance).Build();
-            builder.RequireAuthorization(policy);
-
+            builder.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequirePermission(featureName));
             return builder;
         }
     }
@@ -172,23 +166,15 @@ public class PermissionClaimsTransformation(ApplicationDbContext dbContext) : IC
     }
 }
 
-public class PermissionAuthorizationHandler(IHttpContextAccessor httpContextAccessor, ApplicationDbContext dbContext) : AuthorizationHandler<PermissionRequirement>
+public class PermissionAuthorizationHandler(ApplicationDbContext dbContext) : AuthorizationHandler<PermissionRequirement>
 {
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, PermissionRequirement requirement)
     {
-        var httpContext = httpContextAccessor.HttpContext;
-
-        if (httpContext?.GetEndpoint() is not RouteEndpoint endpoint)
-        {
-            return;
-        }
-
-        var featureName = endpoint.Metadata.GetMetadata<PermissionMetadata>()?.FeatureName
-            ?? $"{httpContext.Request.Method} {endpoint.RoutePattern.RawText?.TrimStart('/')}";
+        var cancellationToken = context.Resource is HttpContext httpContext ? httpContext.RequestAborted : CancellationToken.None;
 
         var requiredPermissions = await dbContext.FeaturePermissions
-            .Where(fp => fp.Name == featureName).Select(fp => fp.Permissions)
-            .FirstOrDefaultAsync(httpContext.RequestAborted) ?? [];
+            .Where(fp => fp.Name == requirement.FeatureName).Select(fp => fp.Permissions)
+            .FirstOrDefaultAsync(cancellationToken) ?? [];
 
         if (requiredPermissions.Count == 0)
         {
