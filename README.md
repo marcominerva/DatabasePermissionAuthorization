@@ -18,7 +18,7 @@ Because endpoints are bound to features rather than to individual routes, multip
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
 - SQL Server LocalDB, or another SQL Server instance
 
 ## Configuration

@@ -5,8 +5,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Storage;
 using SimpleAuthentication;
 using SimpleAuthentication.JwtBearer;
 using TinyHelpers.AspNetCore.Extensions;
@@ -116,34 +114,9 @@ static async Task ConfigureDatabaseAsync(IServiceProvider serviceProvider)
     await using var scope = serviceProvider.CreateAsyncScope();
     var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
-    await EnsureDatabaseAsync();
-    await RunMigrationsAsync();
-
-    async Task EnsureDatabaseAsync()
-    {
-        var dbCreator = dbContext.GetService<IRelationalDatabaseCreator>();
-        var strategy = dbContext.Database.CreateExecutionStrategy();
-
-        await strategy.ExecuteAsync(async () =>
-        {
-            // Create the database if it does not exist.
-            if (!await dbCreator.ExistsAsync())
-            {
-                await dbCreator.CreateAsync();
-            }
-        });
-    }
-
-    async Task RunMigrationsAsync()
-    {
-        var strategy = dbContext.Database.CreateExecutionStrategy();
-
-        await strategy.ExecuteAsync(async () =>
-        {
-            await dbContext.Database.MigrateAsync();
-        });
-    }
+    await dbContext.Database.MigrateAsync();
 }
+
 public class PermissionRequirement : IAuthorizationRequirement
 {
     public static PermissionRequirement Instance { get; } = new();
